@@ -6,7 +6,7 @@ What runs depends on the event that triggered the caller:
 
 | Event | Jobs |
 | --- | --- |
-| `pull_request` | Tests, PHPStan, Pint (auto-fix when `AUTOFIX_TOKEN` is set, otherwise check), Claude review |
+| `pull_request` | Tests, PHPStan, Pint check, Claude review |
 | `push` | Tests with the coverage gate, PHPStan, Pint check, deploy |
 
 ## Usage
@@ -63,8 +63,7 @@ jobs:
 | `coverage-min` | `0` | Minimum coverage % on push. `0` turns coverage off. |
 | `test-timeout` | `20` | Minutes. |
 | `phpstan` | `true` | Runs only when `phpstan.neon` or `phpstan.neon.dist` exists. |
-| `pint` | `true` | |
-| `pint-autofix` | `true` | Needs `AUTOFIX_TOKEN`. |
+| `pint` | `true` | Fails when files need formatting. Run `vendor/bin/pint` locally to fix. |
 | `claude-review` | `false` | |
 | `claude-review-prompt` | Laravel review prompt | |
 | `deploy` | `true` | |
@@ -80,7 +79,6 @@ All are optional. With `secrets: inherit` the app's repo and org secrets pass th
 | Secret | Used for |
 | --- | --- |
 | `COMPOSER_AUTH` | Private Composer packages such as Flux, Nova or Spark. |
-| `AUTOFIX_TOKEN` | Pushing Pint fixes to the PR branch. Use a fine-grained token or GitHub App token with contents write access. Commits pushed with the default `GITHUB_TOKEN` do not start CI, so without this token Pint only checks. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Claude review. |
 | `DEPLOY_WEBHOOK_URL` | Production deploy. Skipped when unset. |
 | `DEPLOY_WEBHOOK_URL_STAGING` | Staging deploy. Skipped when unset. |

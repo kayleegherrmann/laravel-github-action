@@ -1,8 +1,8 @@
 # Shared Laravel pipeline.
 #
 # Behaviour follows the event that triggered the caller:
-#   pull_request -> tests, PHPStan, Pint (auto-fix + commit when AUTOFIX_TOKEN is set), Claude review
-#   push         -> tests (with coverage gate), PHPStan, Pint (check only), deploy
+#   pull_request -> tests, PHPStan, Pint check, Claude review
+#   push         -> tests (with coverage gate), PHPStan, Pint check, deploy
 #
 # Every step can be switched off or tuned with inputs, so one file covers all apps.
 
@@ -67,12 +67,7 @@ on:
         type: boolean
         default: true
       pint:
-        type: boolean
-        default: true
-      pint-autofix:
-        description: >-
-          On PRs, fix style issues and commit them back instead of failing.
-          Needs the AUTOFIX_TOKEN secret; without it Pint only checks.
+        description: Fails when files need formatting. Run vendor/bin/pint locally to fix.
         type: boolean
         default: true
 
@@ -103,11 +98,6 @@ on:
     secrets:
       COMPOSER_AUTH:
         description: JSON auth for private Composer repos (org secret).
-        required: false
-      AUTOFIX_TOKEN:
-        description: >-
-          Token with contents write access, used to push Pint fixes. Commits pushed
-          with the default GITHUB_TOKEN do not start CI, which leaves the PR without checks.
         required: false
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
@@ -180,19 +170,8 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     permissions:
       contents: read
-    env:
-      # Auto-fix only on same-repo PRs with a token that can push and start CI again.
-      PINT_AUTOFIX: >-
-        ${{ inputs.pint && inputs.pint-autofix
-        && github.event_name == 'pull_request'
-        && github.event.pull_request.head.repo.full_name == github.repository
-        && secrets.AUTOFIX_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Auto-fix needs the PR branch itself so the fix can be pushed back.
-          ref: ${{ env.PINT_AUTOFIX == 'true' && github.head_ref || '' }}
-          token: ${{ env.PINT_AUTOFIX == 'true' && secrets.AUTOFIX_TOKEN || github.token }}
 
       - uses: kayleegherrmann/laravel-github-action/actions/setup-laravel@v1
         with:
@@ -207,24 +186,13 @@ jobs:
         if: inputs.phpstan && (hashFiles('phpstan.neon') != '' || hashFiles('phpstan.neon.dist') != '')
         run: vendor/bin/phpstan analyse --no-progress
 
-      - name: Pint (fix)
-        if: env.PINT_AUTOFIX == 'true'
+      - name: Pint
+        if: inputs.pint
         run: |
-          # Drop files that setup commands published (config, migrations) so only Pint's changes are committed.
+          # Drop files that setup commands published (config, migrations) so Pint only checks the app's own code.
           git reset --hard --quiet
           git clean -fd --quiet
-          vendor/bin/pint
-
-      - name: Commit Pint fixes
-        if: env.PINT_AUTOFIX == 'true'
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: Fixes coding style with Pint
-          file_pattern: '*.php'
-
-      - name: Pint (check)
-        if: inputs.pint && env.PINT_AUTOFIX != 'true'
-        run: vendor/bin/pint --test
+          vendor/bin/pint --test
 
   claude-review:
     if: >-
