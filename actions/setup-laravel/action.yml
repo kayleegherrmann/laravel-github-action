@@ -1,0 +1,74 @@
+name: Setup Laravel
+description: Installs PHP, Composer and (optionally) Node dependencies, and prepares .env. Run actions/checkout first.
+
+inputs:
+  php-version:
+    description: PHP version to install.
+    default: '8.4'
+  php-extensions:
+    description: Extra PHP extensions (comma separated).
+    default: ''
+  coverage:
+    description: Coverage driver (none, pcov, xdebug).
+    default: none
+  composer-auth:
+    description: JSON for COMPOSER_AUTH (private packages such as Flux, Nova, Spark).
+    default: ''
+  composer-options:
+    description: Extra options for composer install.
+    default: '--no-scripts'
+  node-version:
+    description: Node version. Only used if package-lock.json exists.
+    default: 'lts/*'
+  build-assets:
+    description: Run npm ci and npm run build if package-lock.json exists.
+    default: 'true'
+  setup-commands:
+    description: Extra shell commands to run after the app key is generated (one per line).
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ inputs.php-version }}
+        extensions: ${{ inputs.php-extensions }}
+        coverage: ${{ inputs.coverage }}
+        tools: composer:v2
+
+    - name: Copy .env
+      shell: bash
+      run: php -r "file_exists('.env') || copy('.env.example', '.env');"
+
+    - name: Install Composer dependencies
+      uses: ramsey/composer-install@v3
+      env:
+        COMPOSER_AUTH: ${{ inputs.composer-auth }}
+      with:
+        composer-options: ${{ inputs.composer-options }}
+
+    - name: Prepare app
+      shell: bash
+      run: |
+        php artisan package:discover --ansi
+        php artisan key:generate
+        chmod -R 777 storage bootstrap/cache
+
+    - name: Extra setup commands
+      if: inputs.setup-commands != ''
+      shell: bash
+      run: ${{ inputs.setup-commands }}
+
+    - uses: actions/setup-node@v4
+      if: inputs.build-assets == 'true' && hashFiles('package-lock.json') != ''
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+
+    - name: Build frontend assets
+      if: inputs.build-assets == 'true' && hashFiles('package-lock.json') != ''
+      shell: bash
+      run: |
+        npm ci
+        npm run build

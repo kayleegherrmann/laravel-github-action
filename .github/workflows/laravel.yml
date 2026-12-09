@@ -1,0 +1,250 @@
+# Shared Laravel pipeline.
+#
+# Behaviour follows the event that triggered the caller:
+#   pull_request -> tests, PHPStan, Pint check, Claude review
+#   push         -> tests (with coverage gate), PHPStan, Pint check, deploy
+#
+# Every step can be switched off or tuned with inputs, so one file covers all apps.
+
+name: Laravel
+
+on:
+  workflow_call:
+    inputs:
+      # Environment
+      php-version:
+        type: string
+        default: '8.4'
+      php-extensions:
+        type: string
+        default: ''
+      node-version:
+        type: string
+        default: 'lts/*'
+      runs-on:
+        type: string
+        default: ubuntu-latest
+      composer-options:
+        type: string
+        default: '--no-scripts'
+      setup-commands:
+        description: Extra shell commands run after key:generate, e.g. "php artisan mailbox:install --no-interaction"
+        type: string
+        default: ''
+      build-assets:
+        type: boolean
+        default: true
+
+      # Tests
+      tests:
+        type: boolean
+        default: true
+      database:
+        description: Test database, sqlite (in memory) or mysql (MySQL 8.4 service).
+        type: string
+        default: sqlite
+      test-command:
+        description: Leave empty to auto-detect Pest or PHPUnit.
+        type: string
+        default: ''
+      test-args-pr:
+        type: string
+        default: '--parallel'
+      test-args-push:
+        type: string
+        default: '--parallel'
+      coverage-min:
+        description: Minimum coverage % on push. 0 disables coverage.
+        type: number
+        default: 0
+      test-timeout:
+        type: number
+        default: 20
+
+      # Linting
+      phpstan:
+        description: Runs only if phpstan.neon(.dist) exists.
+        type: boolean
+        default: true
+      pint:
+        description: Fails when files need formatting. Run vendor/bin/pint locally to fix.
+        type: boolean
+        default: true
+
+      # Claude review
+      claude-review:
+        type: boolean
+        default: false
+      claude-review-prompt:
+        type: string
+        default: |
+          Review this Laravel pull request. Focus on bugs, security issues,
+          N+1 queries, missing authorisation, and anything that breaks Laravel
+          conventions. Leave inline comments on specific lines and a short
+          summary comment. Do not comment on code style (Pint handles that).
+
+      # Deploy
+      deploy:
+        type: boolean
+        default: true
+      production-branch:
+        type: string
+        default: main
+      staging-branches:
+        description: Comma separated list of branches that deploy to staging.
+        type: string
+        default: develop
+
+    secrets:
+      COMPOSER_AUTH:
+        description: JSON auth for private Composer repos (org secret).
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      DEPLOY_WEBHOOK_URL:
+        description: Production deploy webhook (repo secret).
+        required: false
+      DEPLOY_WEBHOOK_URL_STAGING:
+        description: Staging deploy webhook (repo secret).
+        required: false
+
+jobs:
+  tests:
+    if: inputs.tests
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.test-timeout }}
+    permissions:
+      contents: read
+    services:
+      mysql:
+        # An empty image skips the service.
+        image: ${{ inputs.database == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_DATABASE: testing
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: kayleegherrmann/laravel-github-action/actions/setup-laravel@v1
+        with:
+          php-version: ${{ inputs.php-version }}
+          php-extensions: ${{ inputs.php-extensions }}
+          coverage: ${{ github.event_name == 'push' && inputs.coverage-min > 0 && 'pcov' || 'none' }}
+          composer-auth: ${{ secrets.COMPOSER_AUTH }}
+          composer-options: ${{ inputs.composer-options }}
+          node-version: ${{ inputs.node-version }}
+          build-assets: ${{ inputs.build-assets }}
+          setup-commands: ${{ inputs.setup-commands }}
+
+      - name: Run tests
+        env:
+          DB_CONNECTION: ${{ inputs.database }}
+          DB_DATABASE: ${{ inputs.database == 'mysql' && 'testing' || ':memory:' }}
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_USERNAME: root
+          DB_PASSWORD: ''
+          TEST_COMMAND: ${{ inputs.test-command }}
+          TEST_ARGS: ${{ github.event_name == 'pull_request' && inputs.test-args-pr || inputs.test-args-push }}
+          COVERAGE_MIN: ${{ github.event_name == 'push' && inputs.coverage-min || 0 }}
+        run: |
+          if [ -z "$TEST_COMMAND" ]; then
+            if [ -f vendor/bin/pest ]; then TEST_COMMAND="vendor/bin/pest"; else TEST_COMMAND="vendor/bin/phpunit"; fi
+          fi
+          if [ "$COVERAGE_MIN" != "0" ]; then
+            TEST_ARGS="$TEST_ARGS --coverage --min=$COVERAGE_MIN"
+          fi
+          echo "Running: $TEST_COMMAND $TEST_ARGS"
+          read -ra cmd <<< "$TEST_COMMAND $TEST_ARGS"
+          "${cmd[@]}"
+
+  lint:
+    if: inputs.phpstan || inputs.pint
+    runs-on: ${{ inputs.runs-on }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: kayleegherrmann/laravel-github-action/actions/setup-laravel@v1
+        with:
+          php-version: ${{ inputs.php-version }}
+          php-extensions: ${{ inputs.php-extensions }}
+          composer-auth: ${{ secrets.COMPOSER_AUTH }}
+          composer-options: ${{ inputs.composer-options }}
+          build-assets: 'false'
+          setup-commands: ${{ inputs.setup-commands }}
+
+      - name: PHPStan
+        if: inputs.phpstan && (hashFiles('phpstan.neon') != '' || hashFiles('phpstan.neon.dist') != '')
+        run: vendor/bin/phpstan analyse --no-progress
+
+      - name: Pint
+        if: inputs.pint
+        run: |
+          # Drop files that setup commands published (config, migrations) so Pint only checks the app's own code.
+          git reset --hard --quiet
+          git clean -fd --quiet
+          vendor/bin/pint --test
+
+  claude-review:
+    if: >-
+      inputs.claude-review
+      && github.event_name == 'pull_request'
+      && github.actor != 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ inputs.runs-on }}
+    continue-on-error: true # never block a merge because of the review
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            ${{ inputs.claude-review-prompt }}
+          claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"'
+
+  deploy:
+    needs: [tests, lint]
+    # Run when tests/lint passed or were switched off.
+    if: >-
+      always()
+      && inputs.deploy
+      && github.event_name == 'push'
+      && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
+    runs-on: ${{ inputs.runs-on }}
+    permissions: {}
+    steps:
+      - name: Deploy staging
+        if: contains(format(',{0},', inputs.staging-branches), format(',{0},', github.ref_name))
+        env:
+          WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL_STAGING }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then echo "No staging webhook set, skipping."; exit 0; fi
+          curl -fsS -X POST "$WEBHOOK_URL"
+
+      - name: Deploy production
+        if: github.ref_name == inputs.production-branch
+        env:
+          WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then echo "No production webhook set, skipping."; exit 0; fi
+          curl -fsS -X POST "$WEBHOOK_URL"
