@@ -172,7 +172,8 @@ jobs:
             TEST_ARGS="$TEST_ARGS --coverage --min=$COVERAGE_MIN"
           fi
           echo "Running: $TEST_COMMAND $TEST_ARGS"
-          $TEST_COMMAND $TEST_ARGS
+          read -ra cmd <<< "$TEST_COMMAND $TEST_ARGS"
+          "${cmd[@]}"
 
   lint:
     if: inputs.phpstan || inputs.pint
