@@ -55,7 +55,7 @@ jobs:
 | `composer-options` | `--no-scripts` | |
 | `setup-commands` | | Shell commands run after `key:generate`. |
 | `build-assets` | `true` | Runs `npm ci` and `npm run build` when `package-lock.json` exists. |
-| `tests` | `true` | |
+| `pest` | `true` | Runs the test suite (Pest, or PHPUnit when Pest is not installed). |
 | `database` | `sqlite` | `sqlite` (in memory) or `mysql` (MySQL 8.4 service). |
 | `test-command` | | Empty detects Pest or PHPUnit. |
 | `test-args-pr` | `--parallel` | |
