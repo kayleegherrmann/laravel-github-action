@@ -78,7 +78,8 @@ All are optional. With `secrets: inherit` the app's repo and org secrets pass th
 
 | Secret | Used for |
 | --- | --- |
-| `COMPOSER_AUTH` | Private Composer packages such as Flux, Nova or Spark. |
+| `FLUX_USERNAME` and `FLUX_LICENSE_KEY` | Flux Pro. Your Flux account email and licence key. |
+| `COMPOSER_AUTH` | Other private Composer packages, such as Nova or Spark, as Composer auth JSON. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Claude review. |
 | `DEPLOY_WEBHOOK_URL` | Production deploy. Skipped when unset. |
 | `DEPLOY_WEBHOOK_URL_STAGING` | Staging deploy. Skipped when unset. |

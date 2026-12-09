@@ -99,6 +99,12 @@ on:
       COMPOSER_AUTH:
         description: JSON auth for private Composer repos (org secret).
         required: false
+      FLUX_USERNAME:
+        description: Flux account email, for Flux Pro.
+        required: false
+      FLUX_LICENSE_KEY:
+        description: Flux licence key, for Flux Pro.
+        required: false
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
       DEPLOY_WEBHOOK_URL:
@@ -138,6 +144,8 @@ jobs:
           php-extensions: ${{ inputs.php-extensions }}
           coverage: ${{ github.event_name == 'push' && inputs.coverage-min > 0 && 'pcov' || 'none' }}
           composer-auth: ${{ secrets.COMPOSER_AUTH }}
+          flux-username: ${{ secrets.FLUX_USERNAME }}
+          flux-license-key: ${{ secrets.FLUX_LICENSE_KEY }}
           composer-options: ${{ inputs.composer-options }}
           node-version: ${{ inputs.node-version }}
           build-assets: ${{ inputs.build-assets }}
@@ -178,6 +186,8 @@ jobs:
           php-version: ${{ inputs.php-version }}
           php-extensions: ${{ inputs.php-extensions }}
           composer-auth: ${{ secrets.COMPOSER_AUTH }}
+          flux-username: ${{ secrets.FLUX_USERNAME }}
+          flux-license-key: ${{ secrets.FLUX_LICENSE_KEY }}
           composer-options: ${{ inputs.composer-options }}
           build-assets: 'false'
           setup-commands: ${{ inputs.setup-commands }}
